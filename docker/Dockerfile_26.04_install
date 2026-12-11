@@ -1,0 +1,35 @@
+#- Tests the install procedure in tests/AGENTS.md on a clean Ubuntu 26.04,
+#- the way a student runs it: as a normal user with sudo, one make target
+#- per step. Not an image to work in; see Dockerfile_26.04 for that.
+#
+#   docker build -f docker/Dockerfile_26.04_install --build-arg JOBS=4 tests
+#
+#- The context is tests/ (see tests/.dockerignore). Each step is its own
+#- layer, so a failing step can be fixed and rebuilt without redoing the
+#- ones before it. Takes about two hours on 4 cores, most of it Trilinos.
+FROM ubuntu:resolute
+
+ARG JOBS=4
+ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
+
+#- The only things needed before "make requirements" can run
+RUN apt-get update && apt-get -y install sudo make lsb-release git python3 \
+    python3-venv build-essential ca-certificates wget && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -ms /bin/bash aicex && echo 'aicex ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+USER aicex
+ENV PATH=/opt/eda/bin:$PATH LD_LIBRARY_PATH=/opt/eda/lib PDK_ROOT=/opt/pdk/share/pdk
+RUN sudo mkdir -p /opt/eda/bin
+
+COPY --chown=aicex . /home/aicex/tests/
+WORKDIR /home/aicex/tests
+
+RUN make requirements
+RUN make tools JOBS=${JOBS}
+RUN make openvaf_install
+RUN make adms_compile adms_install
+RUN make trilinos_compile trilinos_install JOBS=${JOBS}
+RUN make xyce_compile xyce_install JOBS=${JOBS}
+RUN make pdk
+RUN make ihp_models
+RUN make doctor && make check
