@@ -6,7 +6,7 @@
 #
 #- The context is tests/ (see tests/.dockerignore). Each step is its own
 #- layer, so a failing step can be fixed and rebuilt without redoing the
-#- ones before it. Takes about two hours on 4 cores, most of it Trilinos.
+#- ones before it. 29 minutes on 5 arm64 cores, most of it tools and Trilinos.
 FROM ubuntu:resolute
 
 ARG JOBS=4

@@ -33,7 +33,7 @@ make help           # what this machine is (OS, VER, ARCH) and the targets
 make requirements   # brew (macOS) or apt (Ubuntu 24.04 / 26.04), needs sudo
 make tt             # macOS and Ubuntu 24.04 only: tcl/tk into /opt/eda
 make tools          # magic netgen xschem ngspice iverilog yosys
-make simulators     # openvaf-r, adms, Trilinos + Xyce (Trilinos is ~1 h)
+make simulators     # openvaf-r, adms, Trilinos + Xyce (~20 min on 5 cores)
 make pdk            # sky130A + ihp-sg13g2 through ciel, ~2 GB, a minute
 make ihp_models     # IHP Verilog-A -> OSDI (ngspice) and plugins (Xyce)
 make doctor         # versions found; anything MISSING is not installed
@@ -84,7 +84,8 @@ docker build -f docker/Dockerfile_26.04_install --build-arg JOBS=4 tests
 The Dockerfile runs the procedure above as a normal user with sudo, one
 layer per step, and ends with `make doctor` and `make check`. The
 context is `tests/`; `tests/.dockerignore` keeps the build folders out.
-About two hours on 4 cores, most of it Trilinos.
+A full run took 29 minutes on 5 arm64 cores: tools 11, Trilinos 12,
+Xyce 5, the rest under a minute each.
 
 To iterate on one failing step instead, start `ubuntu:resolute` with
 `sleep infinity`, `docker cp` this folder in, and `docker exec` the
