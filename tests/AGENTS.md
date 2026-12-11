@@ -120,6 +120,20 @@ that looks like one of them is recognised.
   after signing. The Makefile re-signs them ad hoc (`codesign -s -`).
   The release is a `bin/` + `lib/` tree, installed whole to
   `/opt/eda/lib/openvaf-r` with a link in `/opt/eda/bin`.
+- **macOS Xyce configure: `Unable to compile against Trilinos`**, with
+  `clang++: error: unknown argument: '-framework Accelerate'` in
+  `xyce-build/CMakeFiles/CMakeConfigureLog.yaml`. Trilinos must get
+  BLAS/LAPACK as the framework path, not the flag string; the Makefile
+  does that. An old Trilinos install needs `trilinos_compile
+  trilinos_install` again, then `rm -rf xyce-build`.
+- **macOS netgen/magic `Library not loaded:
+  /opt/eda/lib:/usr/X11/lib/libtk8.6.dylib`**: a bogus install name.
+  `magic_install` and `netgen_install` rewrite it to
+  `/opt/eda/lib/libtk8.6.dylib`. `make doctor` shows it for netgen;
+  magic only fails when it opens a window.
+- **Old IHP scripts call `openvaf`**: `openvaf_install` also links
+  `openvaf` to `openvaf-r`. `ihp_models` skips models an older IHP
+  release does not have (mosvar before 2026).
 - **IHP as a git clone with local edits**: `make pdk` and `ihp_git` do
   not move it. Commit or stash your edits first.
 - **Ubuntu 26.04 and pip**: system Python refuses `pip install`

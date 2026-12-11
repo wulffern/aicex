@@ -305,7 +305,9 @@ endif
 magic_install:
 	cd magic && ${SUDO} make install
 ifeq (${OS},mac)
-	${SUDO} install_name_tool -change ${TK_PREFIX}/lib:${X11_LIB}/libtk${ttver}.dylib ${TK_PREFIX}/lib/libtk${ttver}.dylib ${TK_PREFIX}/lib/magic/tcl/magicexec
+#- tk installs as libtk8.6.dylib (not libtk8.6.13), and magic records it
+#- with a bogus "/opt/eda/lib:/usr/X11/lib/" prefix; point it at the real one
+	${SUDO} install_name_tool -change ${TK_PREFIX}/lib:${X11_LIB}/libtk8.6.dylib ${TK_PREFIX}/lib/libtk8.6.dylib ${TK_PREFIX}/lib/magic/tcl/magicexec
 endif
 
 #--------------------------------------------------------------------
@@ -349,8 +351,8 @@ endif
 netgen_install:
 	cd netgen && ${SUDO} make install
 ifeq (${OS},mac)
-	${SUDO} install_name_tool -change ${TK_PREFIX}/lib:${X11_LIB}/libtk${ttver}.dylib \
-	${TK_PREFIX}/lib/libtk${ttver}.dylib ${EDA_PREFIX}/lib/netgen/tcl/netgenexec
+	${SUDO} install_name_tool -change ${TK_PREFIX}/lib:${X11_LIB}/libtk8.6.dylib \
+	${TK_PREFIX}/lib/libtk8.6.dylib ${EDA_PREFIX}/lib/netgen/tcl/netgenexec
 endif
 
 #--------------------------------------------------------------------
@@ -468,6 +470,8 @@ else
 	cd openvaf && ./configure && ./build.sh --release --bin openvaf-r
 	${SUDO} install -m 755 openvaf/target/release/openvaf-r ${EDA_PREFIX}/bin/openvaf-r
 endif
+#- Older IHP releases and other scripts call it openvaf
+	${SUDO} ln -sf openvaf-r ${EDA_PREFIX}/bin/openvaf
 	${EDA_PREFIX}/bin/openvaf-r --version
 
 #--------------------------------------------------------------------
@@ -497,6 +501,10 @@ endif
 #- Trilinos goes in its own prefix, Xyce into /opt/eda/bin.
 TRILINOS_PREFIX=${EDA_PREFIX}/trilinos
 ifeq (${OS},mac)
+#- BLAS/LAPACK from Accelerate, given as the framework path. The string
+#- "-framework Accelerate" ends up quoted as one argument in the exported
+#- Trilinos config, and clang then rejects Xyce's link line.
+ACCELERATE := $(shell xcrun --show-sdk-path)/System/Library/Frameworks/Accelerate.framework
 XYCE_CMAKE_OS = -D CMAKE_C_COMPILER=clang -D CMAKE_CXX_COMPILER=clang++ \
 	-D CMAKE_PREFIX_PATH="${BREW_DIR};${BREW_DIR}/opt/suite-sparse;${BREW_DIR}/opt/fftw" \
 	-D BISON_EXECUTABLE=${BREW_DIR}/opt/bison/bin/bison \
@@ -505,8 +513,8 @@ XYCE_CMAKE_OS = -D CMAKE_C_COMPILER=clang -D CMAKE_CXX_COMPILER=clang++ \
 TRILINOS_CMAKE_OS = -D CMAKE_C_COMPILER=clang -D CMAKE_CXX_COMPILER=clang++ \
 	-D Trilinos_ENABLE_Fortran=OFF \
 	-D CMAKE_C_FLAGS="-Wno-error=implicit-function-declaration" \
-	-D TPL_BLAS_LIBRARIES="-framework Accelerate" \
-	-D TPL_LAPACK_LIBRARIES="-framework Accelerate" \
+	-D TPL_BLAS_LIBRARIES=${ACCELERATE} \
+	-D TPL_LAPACK_LIBRARIES=${ACCELERATE} \
 	-D AMD_INCLUDE_DIRS=${BREW_DIR}/opt/suite-sparse/include/suitesparse \
 	-D AMD_LIBRARY_DIRS=${BREW_DIR}/opt/suite-sparse/lib
 else
@@ -614,6 +622,7 @@ ihp_models: ## Compile IHP Verilog-A models to OSDI (ngspice) and plugins (Xyce)
 #- a discipline.h that ADMS cannot parse; without it ADMS uses its own.
 	set -e; for m in psp103:PSP103_VA r3_cmc:R3_CMC_VA mosvar:MOSVAR_VA; do \
 	  d=$${m%%:*}; n=Xyce_Plugin_$${m##*:}; \
+	  if [ ! -d ${IHP_VA}/$$d ]; then echo "skip $$d: not in this IHP version"; continue; fi; \
 	  tmp=$$(mktemp -d); cp ${IHP_VA}/$$d/* $$tmp/; rm -f $$tmp/discipline.h; \
 	  (cd $$tmp && PATH=${EDA_PREFIX}/bin:$$PATH buildxyceplugin.sh -o $$n $$tmp/$$d.va $$tmp > build.out 2>&1) \
 	    || { tail -20 $$tmp/build.out; tail -20 $$tmp/buildxyceplugin.log; exit 1; }; \
