@@ -5,13 +5,18 @@ This folder installs the open source tools and PDKs that the IPs in
 agent (or a person) what to run, in which order, and how to tell that
 it worked.
 
+If you are asked to "install the tools", run the procedure below, every
+step, from `make help` to `make check`. Leave out the optional section
+unless it is asked for.
+
 ## Where things go
 
 | What | Where | Owner |
 |---|---|---|
-| Tools (magic, xschem, ngspice, Xyce, ...) | `/opt/eda/bin`, `/opt/eda/lib` | root, or you |
+| Tools (magic, xschem, ngspice, openroad, klayout, Xyce, ...) | `/opt/eda/bin`, `/opt/eda/lib` | root, or you |
+| or-tools (Linux, only for building OpenROAD) | `/opt/eda/or-tools` | same |
 | Trilinos (only for building Xyce) | `/opt/eda/trilinos` | same |
-| Python venv (ciel, cicsim, ...) | `/opt/eda/python3` | you |
+| Python venv (ciel, librelane, cicsim, ...) | `/opt/eda/python3` | you |
 | PDKs (`sky130A`, `ihp-sg13g2`) | `/opt/pdk/share/pdk` (`$PDK_ROOT`) | you |
 | Source checkouts and builds | this folder | you |
 
@@ -34,8 +39,9 @@ make requirements   # brew (macOS) or apt (Ubuntu 24.04 / 26.04), needs sudo
 make tt             # macOS and Ubuntu 24.04 only: tcl/tk into /opt/eda
 make tools          # magic netgen xschem ngspice iverilog yosys
 make pdk            # sky130A through ciel, ~1 GB, under a minute
+make librelane      # OpenROAD (built, the slow step), KLayout, LibreLane
 make doctor         # versions found; anything MISSING is not installed
-make check          # simulations; must end with "All simulation checks passed"
+make check          # simulations and a LibreLane run; must end with PASS librelane
 ```
 
 That is everything the course (TFE4188) needs. The IHP sg13g2 PDK,
@@ -60,16 +66,52 @@ removes every password prompt after `make requirements`.
 
 ## What "it works" means
 
-`make check` (script: `sim_check/run.sh`) runs:
+`make check` runs `sim_check/run.sh`, then `sim_check/librelane.sh`:
 
 1. ngspice + sky130A: `sky130_fd_pr__nfet_01v8` drain current in range
 2. ngspice + ihp-sg13g2: `sg13_lv_nmos` through the OSDI PSP103 model
 3. Xyce + ihp-sg13g2: the same device through the ADMS PSP103 plugin
 4. ngspice and Xyce agree on that current within 2 %
+5. LibreLane: its `spm` example from RTL to GDS on sky130A, natively,
+   a few minutes. `make check_librelane` runs only this one.
 
-Check 1 is required: no sky130A is a failure. Checks 2-4 belong to the
-optional install. When it is absent they print `SKIP` and do not fail;
-when it is present they must pass.
+Checks 1 and 5 are required. Checks 2-4 belong to the optional install.
+When it is absent they print `SKIP` and do not fail; when it is present
+they must pass.
+
+## LibreLane
+
+LibreLane is a pip package in the venv; it runs yosys, OpenROAD and
+OpenSTA (`openroad`, `sta`), magic, netgen, KLayout, verilator and
+iverilog from `PATH`. Only OpenROAD is built here, at the commit that
+LibreLane pins (`nix/openroad.nix` in the LibreLane repo). KLayout is
+the Homebrew cask on macOS and apt on Linux. The venv must be on
+`PATH` (as in the shell setup above): LibreLane runs `python3` for some
+steps and expects its own.
+
+yosys (`make tools`) is built with Python, because LibreLane runs its
+synthesis as `yosys -y script.py`. yosys and openroad embed Python, and
+an embedded Python does not see the venv, so `/opt/eda/bin/yosys` and
+`/opt/eda/bin/openroad` are small wrappers that add the venv's
+site-packages to `PYTHONPATH` and run the binaries in
+`/opt/eda/libexec`.
+
+The IP scripts (`../ip/*/rtl/compile.sh`) run
+
+```sh
+openlane --manual-pdk --overwrite --run-tag latest --pdk sky130A ./config.json
+```
+
+`openlane` is a link to `librelane`. Always pass `--manual-pdk`, so
+LibreLane uses the `sky130A` in `$PDK_ROOT` instead of fetching and
+linking its own. `CIEL_SKY130` is the build LibreLane pins, so the two
+agree.
+
+Tested on macOS: LibreLane's `spm` example (`make check_librelane`,
+under a minute), and `../ip/lelo_gr03_sky130a/rtl`. The latter fails
+in detailed placement (`DPL-0036`) at its configured `FP_CORE_UTIL` of
+80, and passes with `-c FP_CORE_UTIL=60`; its own CI fails too. That
+is the design's configuration, not the install.
 
 ## Versions
 
@@ -82,7 +124,13 @@ All pinned at the top of `Makefile`, nowhere else. To update:
 3. The sky130 ciel build records the magic it was made with in
    `$PDK_ROOT/sky130A/.config/nodeinfo.json`; `MAGIC_VER` must be at
    least that.
-4. Run the procedure on a clean Ubuntu 26.04 (below) and on macOS, then
+4. `OPENROAD_VER` follows `LIBRELANE_VER`: take the `rev` in
+   `nix/openroad.nix` of that LibreLane tag. `CIEL_SKY130` follows it
+   too: the `sky130` hash in `librelane/pdk_hashes.yaml`. Newer sky130
+   builds ship a `libs.tech/librelane` config without `LIB_SYNTH`, and
+   LibreLane 3.0 then synthesizes with no liberty (`dfflibmap: Missing
+   -liberty`).
+5. Run the procedure on a clean Ubuntu 26.04 (below) and on macOS, then
    `make check`.
 
 ## Testing on a clean Ubuntu 26.04
@@ -120,6 +168,11 @@ that looks like one of them is recognised.
   adds `AC_CONFIG_AUX_DIR([.])` to ngspice's `configure.ac`.
 - **yosys has no Makefile**: from v0.6x yosys builds with CMake, with
   `YOSYS_USE_BUNDLED_LIBS=ON`.
+- **OpenROAD `use of undeclared identifier 'PyString_AsString'`** in
+  `odbPYTHON_wrap.cxx`: OpenROAD's `.i` files use a macro that SWIG 4.4
+  and later dropped. `swig_compile` builds SWIG 4.3.0 (OpenROAD's own
+  pin) into this folder for the OpenROAD build only. The Python
+  bindings cannot be turned off: LibreLane runs `openroad -python`.
 - **Trilinos `no member named 'sort_option'`**: two unused accessors in
   kokkos-kernels 4.0; the Makefile deletes them before building.
 - **OpenVAF on ARM Linux**: there is no prebuilt `openvaf-r`, so it is
@@ -149,6 +202,37 @@ that looks like one of them is recognised.
   not move it. Commit or stash your edits first.
 - **Ubuntu 26.04 and pip**: system Python refuses `pip install`
   (PEP 668). ciel goes into the `/opt/eda/python3` venv.
+- **`c++: fatal error: Killed signal terminated program cc1plus`** while
+  building yosys or OpenROAD: out of memory. yosys's Python wrapper is
+  one very large file; with 6 GB of RAM use `JOBS=3`.
+- **LibreLane `yosys: Option 'y' does not exist`**: yosys was built
+  without Python. Rebuild it with `make yosys_compile yosys_install`.
+- **LibreLane `No module named 'click'`** from yosys or OpenROAD: the
+  binary in `/opt/eda/bin` is not the `PYTHONPATH` wrapper. Rerun
+  `make yosys_install` or `make openroad_install`.
+- **LibreLane `Path provided for variable 'PAD_LIBS...' does not
+  exist`**: the PDK lacks `sky130_fd_io`. `make pdk` installs it.
+- **LibreLane `cannot import name 'text_encoding' from 'io'`**: `python3`
+  on `PATH` is not the venv's. LibreLane passes its own `sys.path` in
+  `PYTHONPATH`, which breaks any other Python version.
+- **magic segfaults in `save`** (LibreLane's `Magic.StreamOut` writes
+  no GDS; the backtrace ends in `strcmpbynum` and `strtoul`), or
+  **`Symbol not found: _strstr` in libtcl8.6.dylib**: an old Tcl in
+  `/opt/eda` (8.6.10 was seen) built its compat `strtoul`/`strstr`
+  into `libtclstub8.6.a` and exported them. Tools linked against it
+  call those. Run `make tt` (8.6.13 is fine), then rebuild magic,
+  netgen, xschem and OpenROAD. `nm /opt/eda/lib/libtclstub8.6.a | grep
+  strtoul` must print nothing.
+- **OpenROAD on macOS**: needs Tcl 8.6 from `make tt` (Homebrew's
+  `tcl-tk` is Tcl 9), `OpenMP_ROOT` pointed at Homebrew's libomp (Apple
+  clang does not find it), `FLEX_INCLUDE_DIR` for OpenSTA, and
+  `-DBOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED` for Boost 1.92 (`Boost.
+  Stacktrace requires _Unwind_Backtrace`). The GUI is off, so no Qt.
+- **OpenROAD dependencies**: OpenROAD's `etc/DependencyInstaller.sh`
+  is not used; it writes to `/usr/local` and builds Boost from source.
+  CUDD (OpenROAD's fork) goes into `/opt/eda`; or-tools is Homebrew on
+  macOS, Google's tarball on x86_64 Linux, and a source build on ARM
+  Linux (long).
 - **PDK already installed with open_pdks**: `make pdk` and `make ihp` never delete a
   `sky130A` or `ihp-sg13g2` that is not a ciel link. Remove it yourself
   to switch; ciel needs ~1 GB per PDK, open_pdks ~8 GB for sky130A.

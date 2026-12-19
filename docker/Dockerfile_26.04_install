@@ -28,6 +28,7 @@ WORKDIR /home/aicex/tests
 RUN make requirements
 RUN make tools JOBS=${JOBS}
 RUN make pdk
+RUN make librelane JOBS=${JOBS}
 RUN make check
 
 #- Optional: IHP sg13g2 with ngspice (OpenVAF) and Xyce

@@ -64,7 +64,15 @@ NGSPICE_VER=ngspice-47
 IVERILOG_VER=v13_0
 YOSYS_VER=v0.71
 GTKWAVE_VER=3.3.116
-OPENROAD_VER=master
+#- LibreLane (pip). OpenROAD at the commit LibreLane pins in nix/openroad.nix;
+#- OpenSTA comes with it as a submodule. Bump them together.
+LIBRELANE_VER=3.0.19
+OPENROAD_VER=dcf36133a369abc8f3c5e5738cd4d82e4903c0e0
+CUDD_VER=3.0.0
+#- OpenROAD's .i files use PyString_AsString, gone from SWIG 4.4 / 4.5
+SWIG_VER=4.3.0
+ORTOOLS_VER=9.14
+ORTOOLS_VER_FULL=9.14.6206
 #- OpenVAF-Reloaded: prebuilt for linux-x86_64 and macOS, source otherwise
 OPENVAF_VER=v24.0.2mob
 ADMS_VER=2.3.7
@@ -72,8 +80,11 @@ XYCE_VER=Release-7.10.0
 #- Xyce documents 14.4 as the tested Trilinos; CMake Xyce needs >= 13.5
 TRILINOS_VER=trilinos-release-14-4-0
 #- ciel builds, keyed by open_pdks / IHP-Open-PDK commit (ciel ls-remote)
-#- The sky130 build was made with magic 8.3.706; MAGIC_VER must be >= it.
-CIEL_SKY130=4a46946ab0872695328d26f5b1900f3173c2cfdb
+#- sky130 is the build LibreLane pins (librelane/pdk_hashes.yaml): newer
+#- builds ship a libs.tech/librelane config that LibreLane 3.0 cannot read
+#- (no LIB_SYNTH, so synthesis gets no liberty). Bump with LIBRELANE_VER.
+#- It was made with magic 8.3.525; MAGIC_VER must be >= it.
+CIEL_SKY130=8afc8346a57fe1ab7934ba5a6056ea8b43078e71
 CIEL_IHP=e73adb4045731ddec21634146d536380057f6a26
 #- macOS: newest gcc-N in Homebrew's bin (for OpenMP in ngspice, magic)
 GCC_VER ?= $(shell ls /opt/homebrew/bin/gcc-[0-9]* /usr/local/bin/gcc-[0-9]* 2>/dev/null | sed 's/.*gcc-//' | sort -n | tail -1)
@@ -85,6 +96,7 @@ TK_PREFIX=/opt/eda
 EDA_PREFIX=/opt/eda
 PDK_ROOT ?= /opt/pdk/share/pdk
 PYTHON ?= python3
+ORTOOLS_PREFIX=${EDA_PREFIX}/or-tools
 
 #- Number of parallel compile jobs. Trilinos wants ~1.5 GB per job.
 JOBS ?= $(shell (nproc || sysctl -n hw.ncpu) 2>/dev/null | head -1)
@@ -137,14 +149,15 @@ define git_get
 	  if git symbolic-ref -q HEAD >/dev/null; then git pull -q --ff-only; fi
 endef
 
-.PHONY: help requirements tools simulators pdk pdk_root ihp ihp_git ihp_models check doctor tt \
+.PHONY: help venv requirements tools librelane check_librelane librelane_install klayout_install \
+	openroad_compile openroad_install swig_compile cudd_compile cudd_install ortools_install simulators pdk pdk_root ihp ihp_git ihp_models check doctor tt \
 	eda_compile eda_install clean
 
 help: ## List the targets
 	@echo "OS=${OS} VER=${VER} ARCH=${UNAME_M} EDA_PREFIX=${EDA_PREFIX} PDK_ROOT=${PDK_ROOT} JOBS=${JOBS}"
 	@echo
 	@echo "Run in this order (see AGENTS.md):"
-	@for t in requirements tt tools pdk doctor check; do \
+	@for t in requirements tt tools pdk librelane doctor check; do \
 	  grep -E "^$$t:.*## " $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'; done
 	@echo
 	@echo "Optional, not needed for the course (IHP sg13g2 with ngspice and Xyce):"
@@ -152,8 +165,8 @@ help: ## List the targets
 	  grep -E "^$$t:.*## " $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'; done
 	@echo
 	@echo "One tool at a time: make <tool>_compile <tool>_install, for"
-	@echo "  magic netgen xschem ngspice iverilog yosys adms trilinos xyce"
-	@echo "  (openvaf has only openvaf_install). Versions are at the top of this file."
+	@echo "  magic netgen xschem ngspice iverilog yosys openroad adms trilinos xyce"
+	@echo "  (openvaf, klayout and librelane have only _install). Versions are at the top."
 
 #---------------------------------------------------------------------
 #- Entry points
@@ -181,7 +194,8 @@ eda_install:
 
 clean: ## Remove the build directories in this folder
 	rm -rf ${tclver}* ${tkver}* ngspice magic xschem netgen gtkwave* iverilog yosys \
-	  openvaf adms-${ADMS_VER}* trilinos trilinos-build xyce xyce-build
+	  openvaf adms-${ADMS_VER}* trilinos trilinos-build xyce xyce-build \
+	  openroad openroad-build cudd or-tools or-tools-build swig-${SWIG_VER}* 
 
 #---------------------------------------------------------------------
 #- Requirements
@@ -192,13 +206,22 @@ clean: ## Remove the build directories in this folder
 #- bc: buildxyceplugin.sh does its argument arithmetic with it.
 APT_SIM = cmake gfortran pkg-config wget ca-certificates bc \
 	libsuitesparse-dev libfftw3-dev liblapack-dev libblas-dev adms \
-	libffi-dev llvm-dev libclang-dev clang cargo rustc libllvm18
+	libffi-dev llvm-dev libclang-dev clang cargo rustc libllvm18 \
+	${APT_OPENROAD}
+
+#- OpenROAD (make librelane), and KLayout and ruby that LibreLane runs
+APT_OPENROAD = libboost-all-dev libeigen3-dev libspdlog-dev libfmt-dev \
+	liblemon-dev libyaml-cpp-dev libomp-dev libpcre2-dev libgtest-dev \
+	libbz2-dev python3-dev ruby klayout
 
 requirements: ## Install OS packages (brew on macOS, apt on Ubuntu)
 ifeq (${OS},mac)
 	brew install wget git libxpm bison readline libomp automake glib cairo \
 	  libxaw flex fftw tcl-tk gcc gtk+ gtk-mac-integration libxft libtool \
-	  rust gnu-sed cmake suite-sparse python@3.13
+	  rust gnu-sed cmake suite-sparse python@3.13 verilator
+#- OpenROAD (make librelane)
+	brew install boost eigen fmt spdlog yaml-cpp or-tools pcre2 \
+	  The-OpenROAD-Project/lemon-graph/lemon-graph
 	brew install --cask xquartz
 else
 	sudo apt update
@@ -427,16 +450,40 @@ ifeq (${OS},mac)
 YOSYS_CMAKE_OS = -D CMAKE_PREFIX_PATH="${BREW_DIR};${BREW_DIR}/opt/libffi;${BREW_DIR}/opt/readline;${BREW_DIR}/opt/tcl-tk"
 endif
 
-yosys_compile:
+#- With Python (pyosys): LibreLane runs its synthesis as "yosys -y
+#- script.py". Built against the venv, which has pybind11 and the
+#- packages those scripts import (click, from librelane).
+yosys_compile: venv
+	${VENV}/bin/python3 -m pip install -q 'pybind11>3,<4' 'cxxheaderparser>=1.4' click
 	$(call git_get,yosys,https://github.com/YosysHQ/yosys.git,${YOSYS_VER})
 	cd yosys && git submodule update --init --recursive
 	cmake -S yosys -B yosys/build -D CMAKE_INSTALL_PREFIX=${EDA_PREFIX} \
 	  -D CMAKE_BUILD_TYPE=Release -D YOSYS_USE_BUNDLED_LIBS=ON \
-	  -D YOSYS_ENABLE_UNIT_TESTS=OFF ${YOSYS_CMAKE_OS}
+	  -D YOSYS_ENABLE_UNIT_TESTS=OFF \
+	  -D YOSYS_WITH_PYTHON=ON -D Python3_EXECUTABLE=${VENV}/bin/python3 \
+	  ${YOSYS_CMAKE_OS}
 	cmake --build yosys/build -j ${JOBS}
 
+#- yosys and openroad embed Python, and an embedded Python does not see
+#- the venv: LibreLane's scripts then fail with "No module named
+#- 'click'". $(call py_wrap,name) moves bin/name to libexec/ and puts a
+#- wrapper in bin/ that adds the venv's site-packages to PYTHONPATH
+#- (LibreLane's own Nix package does the same).
+VENV_SITE = $(shell ${VENV}/bin/python3 -c 'import site; print(site.getsitepackages()[0])' 2>/dev/null)
+define py_wrap
+	${SUDO} mkdir -p ${EDA_PREFIX}/libexec
+	if ! head -c2 ${EDA_PREFIX}/bin/$1 | grep -q '#!'; then ${SUDO} mv -f ${EDA_PREFIX}/bin/$1 ${EDA_PREFIX}/libexec/$1; fi
+	printf '#!/bin/sh\nPYTHONPATH="%s$${PYTHONPATH:+:$$PYTHONPATH}" exec %s "$$@"\n' \
+	  "${VENV_SITE}" "${EDA_PREFIX}/libexec/$1" | ${SUDO} tee ${EDA_PREFIX}/bin/$1 > /dev/null
+	${SUDO} chmod 755 ${EDA_PREFIX}/bin/$1
+endef
+
+#- From libexec/ yosys still finds ../share/yosys; yosys-abc via a link.
 yosys_install:
 	${SUDO} cmake --install yosys/build
+	$(call py_wrap,yosys)
+	${SUDO} ln -sf ../bin/yosys-abc ${EDA_PREFIX}/libexec/yosys-abc
+	${EDA_PREFIX}/bin/yosys -V
 
 #--------------------------------------------------------------------
 # OpenVAF-Reloaded: Verilog-A to OSDI, for the IHP models in ngspice
@@ -576,15 +623,17 @@ xyce_install:
 #- same venv the lecture notes use, ${EDA_PREFIX}/python3.
 VENV = ${EDA_PREFIX}/python3
 CIEL ?= $(shell command -v ciel 2>/dev/null || echo ${VENV}/bin/ciel)
-SKY130_LIBS = -l sky130_fd_pr -l sky130_fd_sc_hd
+SKY130_LIBS = -l sky130_fd_pr -l sky130_fd_sc_hd -l sky130_fd_io
 
-ciel_install:
-	if ! test -x ${CIEL}; then \
-	  if ! test -x ${VENV}/bin/python3; then \
-	    ${SUDO} mkdir -p ${VENV} && ${SUDO} chown $$(id -u):$$(id -g) ${VENV} && ${PYTHON} -m venv ${VENV}; \
-	  fi; \
-	  ${VENV}/bin/python3 -m pip install -q --upgrade ciel; \
+#- The python venv everything python goes into (PEP 668 forbids the
+#- system one on 26.04): ciel, librelane, and pybind11 for yosys.
+venv:
+	if ! test -x ${VENV}/bin/python3; then \
+	  ${SUDO} mkdir -p ${VENV} && ${SUDO} chown $$(id -u):$$(id -g) ${VENV} && ${PYTHON} -m venv ${VENV}; \
 	fi
+
+ciel_install: venv
+	test -x ${CIEL} || ${VENV}/bin/python3 -m pip install -q --upgrade ciel
 	${CIEL} --version | head -1
 
 pdk_root:
@@ -649,23 +698,138 @@ ihp_models:
 	ls -l ${IHP_PLUGINS}
 
 #--------------------------------------------------------------------
+# Digital flow: LibreLane, natively (no Nix, no Docker)
+#--------------------------------------------------------------------
+#- LibreLane is a python package; the work is done by the tools it
+#- calls: yosys, OpenROAD (with OpenSTA), magic, netgen, KLayout,
+#- verilator and iverilog. OpenROAD is the only one that is not packaged
+#- for macOS or Ubuntu, so it is built here, at the commit LibreLane pins
+#- in its nix/openroad.nix. The IP scripts call "openlane --manual-pdk",
+#- the LibreLane 2 name, so openlane links to librelane.
+librelane: ## Install LibreLane and what it runs: OpenROAD, KLayout
+	${MAKE} openroad_compile openroad_install
+	${MAKE} klayout_install
+	${MAKE} librelane_install
+
+#- OpenROAD's own DependencyInstaller.sh writes to /usr/local and builds
+#- Boost and friends from source. Here the libraries come from apt or
+#- Homebrew (see requirements); only CUDD, and or-tools on Linux, are
+#- not packaged, and they go into ${EDA_PREFIX}.
+cudd_compile:
+	$(call git_get,cudd,https://github.com/The-OpenROAD-Project/cudd.git,${CUDD_VER})
+	cd cudd && autoreconf -fi && ./configure --prefix=${EDA_PREFIX} && make -j ${JOBS}
+
+cudd_install:
+	cd cudd && ${SUDO} make install
+
+#- or-tools: Homebrew on macOS. Google's prebuilt tarball on x86_64
+#- Linux (the ubuntu-24.04 one, which OpenROAD also uses on 25.04 and
+#- later). On ARM Linux there is no tarball, so it is built from source.
+ortools_install:
+ifeq (${OS},mac)
+	@echo "or-tools comes from Homebrew (make requirements)"
+else ifeq (${UNAME_M},x86_64)
+	test -f ${ORTOOLS_PREFIX}/lib/libortools.so || ( \
+	  wget -q -O ortools.tar.gz https://github.com/google/or-tools/releases/download/v${ORTOOLS_VER}/or-tools_amd64_ubuntu-24.04_cpp_v${ORTOOLS_VER_FULL}.tar.gz && \
+	  ${SUDO} mkdir -p ${ORTOOLS_PREFIX} && ${SUDO} tar --strip 1 -C ${ORTOOLS_PREFIX} -xzf ortools.tar.gz && rm ortools.tar.gz )
+else
+	if ! test -f ${ORTOOLS_PREFIX}/lib/libortools.so; then \
+	  test -d or-tools || git clone -q --depth 1 -b v${ORTOOLS_VER} https://github.com/google/or-tools.git; \
+	  cmake -S or-tools -B or-tools-build -DBUILD_DEPS=ON -DBUILD_EXAMPLES=OFF -DBUILD_SAMPLES=OFF \
+	    -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=${ORTOOLS_PREFIX} -DCMAKE_CXX_FLAGS=-w; \
+	  cmake --build or-tools-build -j ${JOBS}; \
+	  ${SUDO} cmake --install or-tools-build; \
+	fi
+endif
+
+#- macOS: Tcl 8.6 from "make tt" (Homebrew's tcl-tk is Tcl 9), libomp
+#- passed by hand because Apple clang does not find it, and Boost 1.92's
+#- stacktrace needs to be told _Unwind_Backtrace exists, and the link
+#- needs Homebrew's lib for or-tools' zstd. No GUI, so no Qt.
+ifeq (${OS},mac)
+OPENROAD_CMAKE_OS = -D TCL_LIBRARY=${TK_PREFIX}/lib/libtcl8.6.dylib \
+	-D TCL_HEADER=${TK_PREFIX}/include/tcl.h \
+	-D OpenMP_ROOT=${BREW_DIR}/opt/libomp \
+	-D FLEX_INCLUDE_DIR=${BREW_DIR}/opt/flex/include \
+	-D CMAKE_CXX_FLAGS=-DBOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED \
+	-D CMAKE_EXE_LINKER_FLAGS=-L${BREW_DIR}/lib \
+	-D "CMAKE_PREFIX_PATH=${EDA_PREFIX};${BREW_DIR}/opt/or-tools;${BREW_DIR}/opt/lemon-graph;${BREW_DIR}/opt/libomp;${BREW_DIR}"
+else
+OPENROAD_CMAKE_OS = -D "CMAKE_PREFIX_PATH=${EDA_PREFIX};${ORTOOLS_PREFIX}"
+endif
+
+#- SWIG for the OpenROAD build only: built in this folder, not installed
+SWIG_LOCAL = $(CURDIR)/swig-${SWIG_VER}-install
+swig_compile:
+	test -x ${SWIG_LOCAL}/bin/swig || ( \
+	  wget -q -O swig-${SWIG_VER}.tar.gz https://github.com/swig/swig/archive/refs/tags/v${SWIG_VER}.tar.gz && \
+	  tar xzf swig-${SWIG_VER}.tar.gz && cd swig-${SWIG_VER} && ./autogen.sh && \
+	  ./configure --prefix=${SWIG_LOCAL} --without-alllang --with-python3 && \
+	  make -j ${JOBS} && make install )
+
+openroad_compile:
+	${MAKE} swig_compile cudd_compile cudd_install ortools_install
+	$(call git_get,openroad,https://github.com/The-OpenROAD-Project/OpenROAD.git,${OPENROAD_VER})
+	cd openroad && git submodule update --init --recursive
+	cmake -S openroad -B openroad-build \
+	  -D CMAKE_BUILD_TYPE=Release \
+	  -D CMAKE_INSTALL_PREFIX=${EDA_PREFIX} \
+	  -D BUILD_GUI=OFF -D ENABLE_TESTS=OFF \
+	  -D SWIG_EXECUTABLE=${SWIG_LOCAL}/bin/swig -D SWIG_DIR=${SWIG_LOCAL}/share/swig/${SWIG_VER} \
+	  ${OPENROAD_CMAKE_OS}
+	cmake --build openroad-build -j ${JOBS} --target openroad sta
+
+#- Only the two programs LibreLane runs are built: "all" also builds the
+#- unit-test fixtures, which need googletest. OpenROAD carries its Tcl
+#- scripts inside the binary, so installing is copying two files.
+openroad_install:
+	${SUDO} install -m 755 openroad-build/bin/openroad openroad-build/src/sta/sta ${EDA_PREFIX}/bin/
+	$(call py_wrap,openroad)
+	${EDA_PREFIX}/bin/openroad -version
+
+#- The KLayout program: Homebrew cask on macOS (linked into bin), apt on
+#- Linux. The klayout python module comes with LibreLane from pip.
+klayout_install:
+ifeq (${OS},mac)
+	test -d /Applications/KLayout/klayout.app || brew install --cask klayout
+	${SUDO} ln -sf /Applications/KLayout/klayout.app/Contents/MacOS/klayout ${EDA_PREFIX}/bin/klayout
+else
+	command -v klayout || sudo apt -y install klayout
+endif
+
+librelane_install: ciel_install
+	${VENV}/bin/python3 -m pip install -q librelane==${LIBRELANE_VER}
+	${SUDO} ln -sf ${VENV}/bin/librelane ${EDA_PREFIX}/bin/librelane
+	${SUDO} ln -sf ${VENV}/bin/librelane ${EDA_PREFIX}/bin/openlane
+	${VENV}/bin/librelane --version | head -1
+
+#--------------------------------------------------------------------
 # Checks
 #--------------------------------------------------------------------
-check: ## Simulate: sky130 in ngspice; IHP and Xyce too if installed
+check: ## sky130 in ngspice, a LibreLane run; IHP and Xyce too if installed
 	PATH=${EDA_PREFIX}/bin:$$PATH PDK_ROOT=${PDK_ROOT} bash sim_check/run.sh
+	${MAKE} check_librelane
+
+check_librelane: ## Only the LibreLane run (spm example, RTL to GDS)
+	PATH=${EDA_PREFIX}/bin:${VENV}/bin:$$PATH PDK_ROOT=${PDK_ROOT} bash sim_check/librelane.sh
 
 doctor: ## Print installed tool versions and the PDKs found
 	@set +e +o pipefail; PATH=${EDA_PREFIX}/bin:$$PATH; \
 	v(){ printf "  %-10s " "$$1"; shift; \
 	     if ! command -v "$$1" >/dev/null; then echo "MISSING"; return; fi; \
 	     out=$$("$$@" 2>&1 | grep -m1 -E '[0-9]' ); echo "$${out:-installed, no version printed}"; }; \
-	echo "Tools in ${EDA_PREFIX}/bin (want: magic ${MAGIC_VER}, netgen ${NETGEN_VER}, ${NGSPICE_VER}, Xyce ${XYCE_VER}, openvaf ${OPENVAF_VER})"; \
+	echo "Tools in ${EDA_PREFIX}/bin (want: magic ${MAGIC_VER}, netgen ${NETGEN_VER}, ${NGSPICE_VER}, librelane ${LIBRELANE_VER}, Xyce ${XYCE_VER}, openvaf ${OPENVAF_VER})"; \
 	v magic    magic -dnull -noconsole </dev/null; \
 	v netgen   netgen -batch quit </dev/null; \
 	v xschem   xschem -v; \
 	v ngspice  ngspice -v; \
 	v iverilog iverilog -V; \
 	v yosys    yosys -V; \
+	v openroad openroad -version -no_init -exit; \
+	v sta      sta -version -no_init -exit; \
+	v klayout  klayout -v; \
+	v verilator verilator --version; \
+	v librelane librelane --version; \
 	v openvaf  openvaf-r --version; \
 	v adms     admsXml --version; \
 	v Xyce     Xyce -v; \
@@ -697,18 +861,3 @@ gtkwave_install:
 
 openems:
 	git clone --recursive https://github.com/thliebig/openEMS-Project.git
-
-OpenROAD:
-	git clone --recursive https://github.com/The-OpenROAD-Project/OpenROAD.git
-	cd OpenROAD && git checkout ${OPENROAD_VER}
-	cd OpenROAD && ./etc/DependencyInstaller.sh -base
-	cd OpenROAD && ./etc/DependencyInstaller.sh -common -prefix=${EDA_PREFIX}
-
-openroad_compile: OpenROAD
-	mkdir -p OpenROAD/build
-	cd OpenROAD/build && export PATH="$$(brew --prefix bison)/bin:$$(brew --prefix flex)/bin:$$(brew --prefix tcl-tk)/bin:$${PATH}" && \
-	  export CMAKE_PREFIX_PATH=$$(brew --prefix or-tools) && \
-	  cmake .. -DCMAKE_INSTALL_PREFIX=${EDA_PREFIX} && make
-
-openroad_install:
-	cd OpenROAD && make install

@@ -16,3 +16,10 @@
 /openEMS-Project/
 /tcl8.6.*
 /tk8.6.*
+/openroad
+/openroad-build
+/cudd/
+/or-tools/
+/or-tools-build/
+/ortools.tar.gz
+/swig-*
