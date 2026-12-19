@@ -6,7 +6,11 @@
 #  3. Xyce    + ihp-sg13g2:   the same device through the ADMS plugin
 #  4. ngspice and Xyce agree on the IHP current within 2 %
 #
-#  Run with "make check" from tests/. Prints PASS/FAIL per check and
+#  Check 1 is required. Checks 2-4 are for the optional IHP/Xyce install
+#  ("make simulators ihp"): if it is not there they print SKIP and do not
+#  fail; if it is there they must pass.
+#
+#  Run with "make check" from tests/. Prints PASS/FAIL/SKIP per check and
 #  exits non-zero if any failed. Work files go to a temporary directory,
 #  kept and printed on failure.
 
@@ -20,7 +24,7 @@ FAIL=0
 
 pass(){ echo "PASS  $*"; }
 fail(){ echo "FAIL  $*"; FAIL=1; }
-skip(){ echo "SKIP  $*"; FAIL=1; }
+skip(){ echo "SKIP  $*"; }
 
 #- Pull "RESULT <number>" out of a simulator log
 result(){ grep -m1 -E '^RESULT' "$1" | awk '{print $2}'; }
@@ -55,7 +59,7 @@ EOF
     fail "ngspice sky130A     Id='$id' (see $d/log.txt)"
   fi
 else
-  skip "ngspice sky130A     no $SKY (run make pdk)"
+  fail "ngspice sky130A     no $SKY (run make pdk)"
 fi
 
 #--------------------------------------------------------------------
@@ -87,7 +91,7 @@ EOF
     fail "ngspice ihp-sg13g2  Id='$ID_NG' (see $d/log.txt)"
   fi
 else
-  skip "ngspice ihp-sg13g2  no $OSDI/psp103.osdi (run make ihp_models)"
+  skip "ngspice ihp-sg13g2  optional, not installed (make simulators ihp)"
 fi
 
 #--------------------------------------------------------------------
@@ -96,9 +100,9 @@ fi
 PLUGIN=$(ls "$IHP"/libs.tech/xyce/plugins/Xyce_Plugin_PSP103_VA.so 2>/dev/null | head -1)
 ID_XY=
 if ! command -v Xyce >/dev/null; then
-  skip "Xyce    ihp-sg13g2  Xyce not on PATH (run make simulators)"
+  skip "Xyce    ihp-sg13g2  optional, Xyce not installed (make simulators)"
 elif [ -z "$PLUGIN" ]; then
-  skip "Xyce    ihp-sg13g2  no PSP103 plugin (run make ihp_models)"
+  skip "Xyce    ihp-sg13g2  optional, no IHP plugin (make ihp)"
 else
   d=$WORK/ihp_xyce; mkdir -p "$d"
   cat > "$d/tb.cir" <<EOF

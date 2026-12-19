@@ -24,12 +24,16 @@ RUN sudo mkdir -p /opt/eda/bin
 COPY --chown=aicex . /home/aicex/tests/
 WORKDIR /home/aicex/tests
 
+#- The course needs only these
 RUN make requirements
 RUN make tools JOBS=${JOBS}
+RUN make pdk
+RUN make check
+
+#- Optional: IHP sg13g2 with ngspice (OpenVAF) and Xyce
 RUN make openvaf_install
 RUN make adms_compile adms_install
 RUN make trilinos_compile trilinos_install JOBS=${JOBS}
 RUN make xyce_compile xyce_install JOBS=${JOBS}
-RUN make pdk
-RUN make ihp_models
+RUN make ihp
 RUN make doctor && make check

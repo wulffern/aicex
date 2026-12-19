@@ -35,11 +35,14 @@
 #   make requirements  OS packages (brew or apt)
 #   make tt            tcl/tk from source (only macOS and Ubuntu 24.04)
 #   make tools         magic netgen xschem ngspice iverilog yosys
-#   make simulators    openvaf adms xyce (Xyce needs Trilinos, ~1 h)
-#   make pdk           sky130A and ihp-sg13g2 through ciel (prebuilt)
-#   make ihp_models    compile the IHP Verilog-A models (OSDI + Xyce)
-#   make check         run the simulation checks
+#   make pdk           sky130A through ciel (prebuilt)
 #   make doctor        print what is installed, and what is missing
+#   make check         run the simulation checks
+#
+# Optional, for the IHP sg13g2 PDK with ngspice and Xyce:
+#
+#   make simulators    openvaf adms xyce (Xyce needs Trilinos)
+#   make ihp           ihp-sg13g2 through ciel, then compile its models
 #
 # Each tool also has <tool>_compile and <tool>_install targets. Compile
 # runs as you, install writes to /opt/eda with sudo unless /opt/eda is
@@ -134,14 +137,18 @@ define git_get
 	  if git symbolic-ref -q HEAD >/dev/null; then git pull -q --ff-only; fi
 endef
 
-.PHONY: help requirements tools simulators pdk ihp_models check doctor tt \
+.PHONY: help requirements tools simulators pdk pdk_root ihp ihp_git ihp_models check doctor tt \
 	eda_compile eda_install clean
 
 help: ## List the targets
 	@echo "OS=${OS} VER=${VER} ARCH=${UNAME_M} EDA_PREFIX=${EDA_PREFIX} PDK_ROOT=${PDK_ROOT} JOBS=${JOBS}"
 	@echo
 	@echo "Run in this order (see AGENTS.md):"
-	@for t in requirements tt tools simulators pdk ihp_models doctor check; do \
+	@for t in requirements tt tools pdk doctor check; do \
+	  grep -E "^$$t:.*## " $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'; done
+	@echo
+	@echo "Optional, not needed for the course (IHP sg13g2 with ngspice and Xyce):"
+	@for t in simulators ihp; do \
 	  grep -E "^$$t:.*## " $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'; done
 	@echo
 	@echo "One tool at a time: make <tool>_compile <tool>_install, for"
@@ -159,7 +166,7 @@ tools: ## Build and install magic netgen xschem ngspice iverilog yosys
 	${MAKE} iverilog_compile iverilog_install
 	${MAKE} yosys_compile yosys_install
 
-simulators: ## Install openvaf, adms, trilinos and xyce
+simulators: ## Optional: openvaf, adms, trilinos and xyce
 	${MAKE} openvaf_install
 	${MAKE} adms_compile adms_install
 	${MAKE} trilinos_compile trilinos_install
@@ -580,19 +587,25 @@ ciel_install:
 	fi
 	${CIEL} --version | head -1
 
-pdk: ciel_install ## Install sky130A and ihp-sg13g2 into PDK_ROOT through ciel
+pdk_root:
 	test -d ${PDK_ROOT} || (${SUDO} mkdir -p ${PDK_ROOT} && ${SUDO} chown -R $$(id -u):$$(id -g) ${PDK_ROOT})
+
+pdk: ciel_install pdk_root ## Install the sky130A PDK into PDK_ROOT through ciel
 	if [ -e ${PDK_ROOT}/sky130A ] && ! readlink ${PDK_ROOT}/sky130A | grep -q ciel/; then \
 	  echo "pdk: ${PDK_ROOT}/sky130A is not from ciel, leaving it alone (remove it to switch)"; \
 	else \
 	  ${CIEL} enable --pdk-family sky130 --pdk-root ${PDK_ROOT} ${SKY130_LIBS} ${CIEL_SKY130}; \
 	fi
+
+#- Optional. Needs openvaf (and Xyce for the plugins) from "make simulators".
+ihp: ciel_install pdk_root ## Optional: IHP sg13g2 PDK through ciel, then ihp_models
 	if [ -e ${PDK_ROOT}/ihp-sg13g2 ] && ! readlink ${PDK_ROOT}/ihp-sg13g2 | grep -q ciel/; then \
-	  echo "pdk: ${PDK_ROOT}/ihp-sg13g2 is not from ciel, updating it with git instead"; \
+	  echo "ihp: ${PDK_ROOT}/ihp-sg13g2 is not from ciel, updating it with git instead"; \
 	  ${MAKE} ihp_git; \
 	else \
 	  ${CIEL} enable --pdk-family ihp-sg13g2 --pdk-root ${PDK_ROOT} ${CIEL_IHP}; \
 	fi
+	${MAKE} ihp_models
 
 #- For an IHP install that is a git clone (the old install_ihp.sh way)
 #- Refuses to move a clone with local edits, so nothing of yours is lost.
@@ -610,7 +623,7 @@ ihp_git:
 #- IHP Xyce testbenches pass to Xyce -plugin.
 IHP_VA = ${PDK_ROOT}/ihp-sg13g2/libs.tech/verilog-a
 IHP_PLUGINS = ${PDK_ROOT}/ihp-sg13g2/libs.tech/xyce/plugins
-ihp_models: ## Compile IHP Verilog-A models to OSDI (ngspice) and plugins (Xyce)
+ihp_models:
 	cd ${IHP_VA} && PATH=${EDA_PREFIX}/bin:$$PATH bash openvaf-compile-va.sh
 	ls ${PDK_ROOT}/ihp-sg13g2/libs.tech/ngspice/osdi/*.osdi
 	mkdir -p ${IHP_PLUGINS}
@@ -620,6 +633,8 @@ ihp_models: ## Compile IHP Verilog-A models to OSDI (ngspice) and plugins (Xyce)
 #- the name the IHP testbenches use: Xyce_Plugin_<NAME>.so (also on
 #- macOS, where CMake names it libXyce_Plugin_<NAME>.dylib). mosvar ships
 #- a discipline.h that ADMS cannot parse; without it ADMS uses its own.
+	if ! test -x ${EDA_PREFIX}/bin/buildxyceplugin.sh; then \
+	  echo "ihp_models: no Xyce in ${EDA_PREFIX}, skipping the Xyce plugins"; exit 0; fi; \
 	set -e; for m in psp103:PSP103_VA r3_cmc:R3_CMC_VA mosvar:MOSVAR_VA; do \
 	  d=$${m%%:*}; n=Xyce_Plugin_$${m##*:}; \
 	  if [ ! -d ${IHP_VA}/$$d ]; then echo "skip $$d: not in this IHP version"; continue; fi; \
@@ -630,13 +645,13 @@ ihp_models: ## Compile IHP Verilog-A models to OSDI (ngspice) and plugins (Xyce)
 	  ln -sf $$(cd ${IHP_PLUGINS} && ls lib$$n.* | head -1) ${IHP_PLUGINS}/$$n.so; \
 	  echo "built ${IHP_PLUGINS}/$$n.so"; \
 	  rm -rf $$tmp; \
-	done
+	done; \
 	ls -l ${IHP_PLUGINS}
 
 #--------------------------------------------------------------------
 # Checks
 #--------------------------------------------------------------------
-check: ## Run the simulation checks (sky130 + IHP, ngspice + Xyce)
+check: ## Simulate: sky130 in ngspice; IHP and Xyce too if installed
 	PATH=${EDA_PREFIX}/bin:$$PATH PDK_ROOT=${PDK_ROOT} bash sim_check/run.sh
 
 doctor: ## Print installed tool versions and the PDKs found

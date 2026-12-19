@@ -33,12 +33,22 @@ make help           # what this machine is (OS, VER, ARCH) and the targets
 make requirements   # brew (macOS) or apt (Ubuntu 24.04 / 26.04), needs sudo
 make tt             # macOS and Ubuntu 24.04 only: tcl/tk into /opt/eda
 make tools          # magic netgen xschem ngspice iverilog yosys
-make simulators     # openvaf-r, adms, Trilinos + Xyce (~20 min on 5 cores)
-make pdk            # sky130A + ihp-sg13g2 through ciel, ~2 GB, a minute
-make ihp_models     # IHP Verilog-A -> OSDI (ngspice) and plugins (Xyce)
+make pdk            # sky130A through ciel, ~1 GB, under a minute
 make doctor         # versions found; anything MISSING is not installed
 make check          # simulations; must end with "All simulation checks passed"
 ```
+
+That is everything the course (TFE4188) needs. The IHP sg13g2 PDK,
+OpenVAF and Xyce are optional; install them only when asked to:
+
+```sh
+make simulators     # openvaf-r, adms, Trilinos + Xyce (~20 min on 5 cores)
+make ihp            # ihp-sg13g2 through ciel, then compile its models
+make check          # now also runs the IHP checks in ngspice and Xyce
+```
+
+`make ihp` compiles the IHP Verilog-A models to OSDI for ngspice (needs
+`openvaf-r`), and to plugins for Xyce if Xyce is installed.
 
 Long steps can be split: every tool has `<tool>_compile` (as you, in
 this folder) and `<tool>_install` (writes `/opt/eda`). Add `JOBS=n` to
@@ -57,8 +67,9 @@ removes every password prompt after `make requirements`.
 3. Xyce + ihp-sg13g2: the same device through the ADMS PSP103 plugin
 4. ngspice and Xyce agree on that current within 2 %
 
-A missing prerequisite prints `SKIP` with the target to run, and counts
-as a failure.
+Check 1 is required: no sky130A is a failure. Checks 2-4 belong to the
+optional install. When it is absent they print `SKIP` and do not fail;
+when it is present they must pass.
 
 ## Versions
 
@@ -132,13 +143,13 @@ that looks like one of them is recognised.
   `/opt/eda/lib/libtk8.6.dylib`. `make doctor` shows it for netgen;
   magic only fails when it opens a window.
 - **Old IHP scripts call `openvaf`**: `openvaf_install` also links
-  `openvaf` to `openvaf-r`. `ihp_models` skips models an older IHP
+  `openvaf` to `openvaf-r`. `make ihp` skips models an older IHP
   release does not have (mosvar before 2026).
-- **IHP as a git clone with local edits**: `make pdk` and `ihp_git` do
+- **IHP as a git clone with local edits**: `make ihp` and `ihp_git` do
   not move it. Commit or stash your edits first.
 - **Ubuntu 26.04 and pip**: system Python refuses `pip install`
   (PEP 668). ciel goes into the `/opt/eda/python3` venv.
-- **PDK already installed with open_pdks**: `make pdk` never deletes a
+- **PDK already installed with open_pdks**: `make pdk` and `make ihp` never delete a
   `sky130A` or `ihp-sg13g2` that is not a ciel link. Remove it yourself
   to switch; ciel needs ~1 GB per PDK, open_pdks ~8 GB for sky130A.
 
