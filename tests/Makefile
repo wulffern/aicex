@@ -69,6 +69,8 @@ GTKWAVE_VER=3.3.116
 LIBRELANE_VER=3.0.19
 OPENROAD_VER=dcf36133a369abc8f3c5e5738cd4d82e4903c0e0
 CUDD_VER=3.0.0
+#- OpenROAD's lemon-graph fork (Linux; Homebrew's tap on macOS)
+LEMON_VER=1.3.1
 #- OpenROAD's .i files use PyString_AsString, gone from SWIG 4.4 / 4.5
 SWIG_VER=4.3.0
 ORTOOLS_VER=9.14
@@ -150,7 +152,7 @@ define git_get
 endef
 
 .PHONY: help venv requirements tools librelane check_librelane librelane_install klayout_install \
-	openroad_compile openroad_install swig_compile cudd_compile cudd_install ortools_install simulators pdk pdk_root ihp ihp_git ihp_models check doctor tt \
+	openroad_compile openroad_install swig_compile cudd_compile cudd_install lemon_install ortools_install simulators pdk pdk_root ihp ihp_git ihp_models check doctor tt \
 	eda_compile eda_install clean
 
 help: ## List the targets
@@ -195,7 +197,7 @@ eda_install:
 clean: ## Remove the build directories in this folder
 	rm -rf ${tclver}* ${tkver}* ngspice magic xschem netgen gtkwave* iverilog yosys \
 	  openvaf adms-${ADMS_VER}* trilinos trilinos-build xyce xyce-build \
-	  openroad openroad-build cudd or-tools or-tools-build swig-${SWIG_VER}* 
+	  openroad openroad-build cudd lemon-graph or-tools or-tools-build swig-${SWIG_VER}* 
 
 #---------------------------------------------------------------------
 #- Requirements
@@ -211,8 +213,8 @@ APT_SIM = cmake gfortran pkg-config wget ca-certificates bc \
 
 #- OpenROAD (make librelane), and KLayout and ruby that LibreLane runs
 APT_OPENROAD = libboost-all-dev libeigen3-dev libspdlog-dev libfmt-dev \
-	liblemon-dev libyaml-cpp-dev libomp-dev libpcre2-dev libgtest-dev \
-	libbz2-dev python3-dev ruby klayout
+	libyaml-cpp-dev libomp-dev libpcre2-dev libgtest-dev \
+	libbz2-dev libzstd-dev python3-dev ruby klayout
 
 requirements: ## Install OS packages (brew on macOS, apt on Ubuntu)
 ifeq (${OS},mac)
@@ -452,7 +454,10 @@ endif
 
 #- With Python (pyosys): LibreLane runs its synthesis as "yosys -y
 #- script.py". Built against the venv, which has pybind11 and the
-#- packages those scripts import (click, from librelane).
+#- packages those scripts import (click, from librelane). The generated
+#- wrapper (pyosys/wrappers.cc) takes several GB to compile, so it is
+#- built alone first; in parallel with the rest it ran a 6 GB machine
+#- out of memory.
 yosys_compile: venv
 	${VENV}/bin/python3 -m pip install -q 'pybind11>3,<4' 'cxxheaderparser>=1.4' click
 	$(call git_get,yosys,https://github.com/YosysHQ/yosys.git,${YOSYS_VER})
@@ -462,6 +467,7 @@ yosys_compile: venv
 	  -D YOSYS_ENABLE_UNIT_TESTS=OFF \
 	  -D YOSYS_WITH_PYTHON=ON -D Python3_EXECUTABLE=${VENV}/bin/python3 \
 	  ${YOSYS_CMAKE_OS}
+	cmake --build yosys/build -j 1 --target pyosys
 	cmake --build yosys/build -j ${JOBS}
 
 #- yosys and openroad embed Python, and an embedded Python does not see
@@ -713,8 +719,23 @@ librelane: ## Install LibreLane and what it runs: OpenROAD, KLayout
 
 #- OpenROAD's own DependencyInstaller.sh writes to /usr/local and builds
 #- Boost and friends from source. Here the libraries come from apt or
-#- Homebrew (see requirements); only CUDD, and or-tools on Linux, are
-#- not packaged, and they go into ${EDA_PREFIX}.
+#- Homebrew (see requirements); only CUDD, and or-tools and lemon on
+#- Linux, are not packaged, and they go into ${EDA_PREFIX}.
+#-
+#- lemon: Ubuntu's liblemon-dev 1.3.1 uses std::allocator::construct,
+#- which C++20 removed ("has no member named 'construct'"). OpenROAD's
+#- fork fixes that; Homebrew's lemon-graph tap is the same fork.
+lemon_install:
+ifeq (${OS},mac)
+	@echo "lemon comes from Homebrew (make requirements)"
+else
+	$(call git_get,lemon-graph,https://github.com/The-OpenROAD-Project/lemon-graph.git,${LEMON_VER})
+	perl -ni -e 'print unless /CMAKE_POLICY\(SET CMP0048 OLD\)/' lemon-graph/CMakeLists.txt
+	cmake -S lemon-graph -B lemon-graph/build -D CMAKE_INSTALL_PREFIX=${EDA_PREFIX} -D CMAKE_POLICY_VERSION_MINIMUM=3.5
+	cmake --build lemon-graph/build -j ${JOBS}
+	${SUDO} cmake --install lemon-graph/build
+endif
+
 cudd_compile:
 	$(call git_get,cudd,https://github.com/The-OpenROAD-Project/cudd.git,${CUDD_VER})
 	cd cudd && autoreconf -fi && ./configure --prefix=${EDA_PREFIX} && make -j ${JOBS}
@@ -725,6 +746,11 @@ cudd_install:
 #- or-tools: Homebrew on macOS. Google's prebuilt tarball on x86_64
 #- Linux (the ubuntu-24.04 one, which OpenROAD also uses on 25.04 and
 #- later). On ARM Linux there is no tarball, so it is built from source.
+#- SCIP's bundled tinycthread.h #defines once_flag and call_once; when
+#- glibc 2.42's stdlib.h (which declares both) comes after, they clash
+#- ("conflicting types for 'pthread_once_t'"). The fetched header is
+#- patched to include stdlib.h before its macros.
+TINYCTHREAD = or-tools-build/_deps/scip-src/src/tinycthread/tinycthread.h
 ortools_install:
 ifeq (${OS},mac)
 	@echo "or-tools comes from Homebrew (make requirements)"
@@ -736,7 +762,8 @@ else
 	if ! test -f ${ORTOOLS_PREFIX}/lib/libortools.so; then \
 	  test -d or-tools || git clone -q --depth 1 -b v${ORTOOLS_VER} https://github.com/google/or-tools.git; \
 	  cmake -S or-tools -B or-tools-build -DBUILD_DEPS=ON -DBUILD_EXAMPLES=OFF -DBUILD_SAMPLES=OFF \
-	    -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=${ORTOOLS_PREFIX} -DCMAKE_CXX_FLAGS=-w; \
+	    -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=${ORTOOLS_PREFIX} -DCMAKE_CXX_FLAGS=-w -DCMAKE_C_FLAGS=-w; \
+	  perl -0pi -e 's/(\n  #define once_flag pthread_once_t)/\n  #include <stdlib.h> \/* aicex: before the macros, for glibc 2.42 *\/$$1/ unless /aicex: before the macros/' ${TINYCTHREAD}; \
 	  cmake --build or-tools-build -j ${JOBS}; \
 	  ${SUDO} cmake --install or-tools-build; \
 	fi
@@ -755,7 +782,10 @@ OPENROAD_CMAKE_OS = -D TCL_LIBRARY=${TK_PREFIX}/lib/libtcl8.6.dylib \
 	-D CMAKE_EXE_LINKER_FLAGS=-L${BREW_DIR}/lib \
 	-D "CMAKE_PREFIX_PATH=${EDA_PREFIX};${BREW_DIR}/opt/or-tools;${BREW_DIR}/opt/lemon-graph;${BREW_DIR}/opt/libomp;${BREW_DIR}"
 else
-OPENROAD_CMAKE_OS = -D "CMAKE_PREFIX_PATH=${EDA_PREFIX};${ORTOOLS_PREFIX}"
+#- /usr first: or-tools installs the Boost it bundled (1.87) in its prefix,
+#- and OpenROAD must take the system one, like everything else here.
+OPENROAD_CMAKE_OS = -D "CMAKE_PREFIX_PATH=/usr;${EDA_PREFIX};${ORTOOLS_PREFIX}" \
+	-D LEMON_DIR=${EDA_PREFIX}/share/lemon/cmake
 endif
 
 #- SWIG for the OpenROAD build only: built in this folder, not installed
@@ -768,7 +798,7 @@ swig_compile:
 	  make -j ${JOBS} && make install )
 
 openroad_compile:
-	${MAKE} swig_compile cudd_compile cudd_install ortools_install
+	${MAKE} swig_compile cudd_compile cudd_install lemon_install ortools_install
 	$(call git_get,openroad,https://github.com/The-OpenROAD-Project/OpenROAD.git,${OPENROAD_VER})
 	cd openroad && git submodule update --init --recursive
 	cmake -S openroad -B openroad-build \

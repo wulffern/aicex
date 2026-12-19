@@ -107,11 +107,14 @@ LibreLane uses the `sky130A` in `$PDK_ROOT` instead of fetching and
 linking its own. `CIEL_SKY130` is the build LibreLane pins, so the two
 agree.
 
-Tested on macOS: LibreLane's `spm` example (`make check_librelane`,
-under a minute), and `../ip/lelo_gr03_sky130a/rtl`. The latter fails
-in detailed placement (`DPL-0036`) at its configured `FP_CORE_UTIL` of
-80, and passes with `-c FP_CORE_UTIL=60`; its own CI fails too. That
-is the design's configuration, not the install.
+Tested on macOS and Ubuntu 26.04 (arm64): LibreLane's `spm` example
+(`make check_librelane`, about a minute), and
+`../ip/lelo_gr03_sky130a/rtl`. The latter fails at its configured
+`FP_CORE_UTIL` of 80 (macOS: detailed placement, `DPL-0036`; Ubuntu:
+global placement, `GPL-0301 Utilization 100.4 % exceeds 100%`), and
+its own CI fails too. With `-c FP_CORE_UTIL=60` it goes RTL to GDS on
+both, with 0 DRC (magic and KLayout), 0 LVS errors and positive setup
+and hold slack. That is the design's configuration, not the install.
 
 ## Versions
 
@@ -202,6 +205,21 @@ that looks like one of them is recognised.
   not move it. Commit or stash your edits first.
 - **Ubuntu 26.04 and pip**: system Python refuses `pip install`
   (PEP 668). ciel goes into the `/opt/eda/python3` venv.
+- **OpenROAD on Linux `'class std::allocator<...>' has no member named
+  'construct'`** in `lemon/bits/array_map.h`: Ubuntu's `liblemon-dev`,
+  written before C++20. `lemon_install` builds OpenROAD's fork into
+  `/opt/eda` (dropping a CMake policy line CMake 4 rejects), and
+  `liblemon-dev` is not installed.
+- **OpenROAD on Linux `boost_iostreams ... version found is not
+  compatible`**: or-tools installs the Boost it bundled (1.87) into
+  `/opt/eda/or-tools`. OpenROAD looks in `/usr` first, for the system
+  Boost.
+- **or-tools on ARM Linux: `conflicting types for 'pthread_once_t'`**
+  in SCIP's `tinycthread.h`: it `#define`s `once_flag` and
+  `call_once`, and glibc 2.42's `stdlib.h`, read after them, declares
+  both. `ortools_install` patches the fetched header to include
+  `stdlib.h` before its macros. OpenROAD's partitioner uses SCIP, so it
+  stays on.
 - **`c++: fatal error: Killed signal terminated program cc1plus`** while
   building yosys or OpenROAD: out of memory. yosys's Python wrapper is
   one very large file; with 6 GB of RAM use `JOBS=3`.
