@@ -1,0 +1,26 @@
+# Source checkouts and build folders made by the Makefile
+/magic/
+/netgen/
+/xschem/
+/ngspice/
+/iverilog/
+/yosys/
+/openvaf/
+/adms-*
+/trilinos/
+/trilinos-build/
+/xyce/
+/xyce-build/
+/gtkwave*
+/OpenROAD/
+/openEMS-Project/
+/tcl8.6.*
+/tk8.6.*
+/openroad
+/openroad-build
+/cudd/
+/or-tools/
+/or-tools-build/
+/ortools.tar.gz
+/swig-*
+/lemon-graph/
