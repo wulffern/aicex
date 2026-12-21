@@ -6,7 +6,9 @@
 #
 #- The context is tests/ (see tests/.dockerignore). Each step is its own
 #- layer, so a failing step can be fixed and rebuilt without redoing the
-#- ones before it. 29 minutes on 5 arm64 cores, most of it tools and Trilinos.
+#- ones before it. On 4 arm64 cores with 6 GB: the course steps take 70
+#- minutes (tools 38, librelane 29), the optional ones 22 more. The image
+#- is large: make room in Docker (docker system df) before building.
 FROM ubuntu:resolute
 
 ARG JOBS=4
