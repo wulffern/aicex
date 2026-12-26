@@ -77,23 +77,26 @@ def make_vars(makefile):
 
 
 def verify(r, name):
-    """DRC + LVS on every cell in CELLS, then ttpins on CELL. True if clean."""
+    """DRC + LVS on every cell in CELLS, then ttpins on the top level(s).
+
+    True if clean."""
     work = os.path.join(name, "work")
     if r.dry_run:
         r.run("make drc cdl lvs CELL=<each of CELLS> OPT=--short", cwd=work)
-        r.run("make ttpins", cwd=work)
+        r.run("make ttpins CELL=<the tt_um_ cell in CELLS>", cwd=work)
         return True
     v = make_vars(os.path.join(work, "Makefile"))
     ok = True
-    for cell in v.get("CELLS", v.get("CELL", "")).split():
+    cells = v.get("CELLS", v.get("CELL", "")).split()
+    for cell in cells:
         _, out = r.run(f"make drc cdl lvs CELL={cell} OPT=--short", cwd=work,
                        capture=True)
         drc, lvs = "DRC OK" in out, "LVS OK" in out
         click.echo(f"    {cell:<36} DRC {'OK' if drc else 'FAIL'}  "
                    f"LVS {'OK' if lvs else 'FAIL'}")
         ok &= drc and lvs
-    if v.get("CELL", "").startswith("tt_um_"):
-        rc, out = r.run("make ttpins", cwd=work, capture=True)
+    for cell in [c for c in cells if c.startswith("tt_um_")]:
+        rc, out = r.run(f"make ttpins CELL={cell}", cwd=work, capture=True)
         lines = [x for x in out.splitlines() if "PINS" in x] or out.splitlines()[-1:]
         click.echo("    " + (lines[-1] if lines else "ttpins: no output"))
         ok &= rc == 0
