@@ -1,0 +1,6 @@
+# docker/Dockerfile_26.04_install uses tests/ as its context; send only
+# the files it copies, not the multi-GB build folders next to them.
+*
+!Makefile
+!patch_legacy_c.py
+!sim_check
