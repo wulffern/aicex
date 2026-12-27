@@ -4,5 +4,4 @@ set num_threads=16      ; CPU hardware threads available
 set skywaterpdk
 option noinit          ; don't print operating point data
 option klu
-optran 0 0 0 100p 2n 0 ; don't use dc operating point, but transient op
 option opts

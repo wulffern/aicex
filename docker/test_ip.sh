@@ -39,7 +39,7 @@ if [ "$want_lvs" = lvs ] && [[ "$res" != *"match uniquely"* ]]; then fail=1; fi
 echo "- lpe: exit $?" >> $sum
 
 if python3 -c "import yaml,sys;sys.exit(0 if 'sim' in yaml.safe_load(open('info.yaml')) else 1)"; then
-  echo "set ngbehavior=hsa\nset ng_nomodcheck \nset skywaterpdk \n set num_threads=8 \n option noinit \n option klu \n optran 0 0 0 100p 2n 0 \n option opts" > $HOME/.spiceinit
+  echo "set ngbehavior=hsa\nset ng_nomodcheck \nset skywaterpdk \n set num_threads=8 \n option noinit \n option klu \n option opts" > $HOME/.spiceinit
   git clone -q --depth 1 https://github.com/analogicus/jnw-actions /tmp/jnw-actions
   python3 /tmp/jnw-actions/sim/runsim --info info.yaml > sim.out 2>&1
   echo "- sim: exit $?, $(grep -ci 'Error:' sim.out) error lines (reported, not judged)" >> $sum
